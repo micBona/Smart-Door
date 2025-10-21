@@ -1,0 +1,29 @@
+{
+    "system": {
+        "gate_id": 0,
+        "boot_mode": 0,
+        "mac_address": ""
+    },
+    "network": {
+        "wifi_ssid": "",
+        "wifi_password": "",
+        "mqtt_broker": "",
+        "web_port": 80
+    },
+    "security": {
+        "aes_key": "12B791FC264C39CD317BF3C018FCE5B2",
+        "aes_iv": "qwertzuiopasdfgh",
+        "qr_password_hash": ""
+    },
+    "hardware": {
+        "rs485_enable_pin": 4,
+        "camera_device": 0,
+        "i2c_bus": 1,
+        "rtc_address": "0x68"
+    },
+    "timing": {
+        "qr_scan_delay": 50,
+        "time_sync_interval": 900000,
+        "access_tolerance_minutes": 15
+    }
+}
