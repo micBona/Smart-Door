@@ -14,11 +14,19 @@ Sistema di controllo accessi basato su QR code, portato da ESP32 a Raspberry Pi 
 
 ## Requisiti Hardware
 
+### Master (Raspberry Pi)
 - Raspberry Pi Zero / Zero W / Zero 2 W
 - **Camera Module v1.3 o v2** (connessione CSI)
 - Modulo RTC DS3231 (I2C)
 - Convertitore RS485 (UART)
 - Alimentazione 5V 2A
+
+### Slave (ESP32)
+- ESP32 Development Board
+- Convertitore RS485 (UART)
+- DIP switch 6 posizioni (per gate ID)
+- Relè controllo porta
+- Alimentazione 5V
 
 ## Connessioni Hardware
 
@@ -354,6 +362,7 @@ sudo python3 qr_master.py
 
 Il sistema è diviso in moduli specializzati:
 
+### Master (Raspberry Pi)
 - **`qr_master.py`** - Applicazione principale
 - **`config_manager.py`** - Gestione configurazione e persistenza
 - **`crypto_manager.py`** - Crittografia AES-256-CBC
@@ -362,6 +371,17 @@ Il sistema è diviso in moduli specializzati:
 - **`qr_scanner.py`** - Scansione QR code con camera
 - **`qr_validator.py`** - Validazione QR e controlli temporali
 - **`web_server.py`** - Server web configurazione
+
+### Slave (ESP32)
+- **`RS485_RX.ino`** - Firmware Arduino per ESP32
+  - Ricezione comandi RS485 dal master
+  - Gestione configurazione WiFi/MQTT da EEPROM
+  - Gate ID configurabile tramite DIP switch (6 bit, 0-63)
+  - Controllo relè per apertura porta
+  - Pubblicazione eventi su MQTT
+  - Sincronizzazione automatica data/ora
+  - Crittografia AES-256-CBC per sicurezza
+  - Task FreeRTOS per WiFi e MQTT
 
 ## Formato QR Code
 
@@ -528,6 +548,170 @@ Per problemi o domande, controlla:
 2. La configurazione in `/opt/qr_master/config.json`
 3. Le connessioni hardware
 
+## ESP32 Slave - Installazione e Configurazione
+
+### Hardware ESP32 Slave
+
+#### Componenti Richiesti
+- ESP32 Development Board (qualsiasi modello con UART)
+- Convertitore RS485 (MAX485 o simile)
+- DIP switch 6 posizioni per Gate ID
+- Modulo relè 5V per controllo porta
+- Alimentazione 5V
+
+#### Pin Configuration ESP32
+```
+GPIO 16  → RS485 RX (Serial2)
+GPIO 17  → RS485 TX (Serial2)
+GPIO 18  → RS485 DE/RE (Direction control)
+GPIO 21  → Relè controllo porta
+GPIO 19  → LED status (opzionale)
+GPIO 14,27,26,25,33,32 → DIP switch (6 bit per Gate ID)
+```
+
+#### Schema Connessioni
+```
+ESP32          RS485 Module
+GPIO16  ────→  RO (Receiver Output)
+GPIO17  ────→  DI (Driver Input)
+GPIO18  ────→  DE/RE (Direction Enable)
+5V      ────→  VCC
+GND     ────→  GND
+
+RS485 A/B ←──→ Collegamento bus RS485 al Master
+
+DIP Switch (Gate ID: 0-63)
+GPIO32 ─┤1├─ Bit 0 (peso 1)
+GPIO33 ─┤2├─ Bit 1 (peso 2)
+GPIO25 ─┤3├─ Bit 2 (peso 4)
+GPIO26 ─┤4├─ Bit 3 (peso 8)
+GPIO27 ─┤5├─ Bit 4 (peso 16)
+GPIO14 ─┤6├─ Bit 5 (peso 32)
+```
+
+### Installazione Firmware
+
+#### 1. Prerequisiti
+- Arduino IDE 1.8.x o 2.x
+- ESP32 Board Support installato
+- Librerie richieste:
+  - mbedTLS (incluso in ESP32 core)
+  - WiFi (incluso)
+  - PubSubClient
+  - ArduinoJson
+
+#### 2. Configurazione Arduino IDE
+```
+Board: "ESP32 Dev Module"
+Upload Speed: 115200
+CPU Frequency: 240MHz
+Flash Frequency: 80MHz
+Flash Mode: QIO
+Flash Size: 4MB
+Partition Scheme: Default
+```
+
+#### 3. Caricamento Firmware
+1. Apri `RS485_RX.ino` in Arduino IDE
+2. Configura la chiave AES (deve corrispondere al master):
+   ```cpp
+   unsigned char key[33] = "12B791FC264C39CD317BF3C018FCE5B2";
+   ```
+3. Compila e carica su ESP32
+4. Apri Serial Monitor (115200 baud)
+5. Verifica MAC address e Gate ID rilevati
+
+#### 4. Configurazione Iniziale
+Il master invia automaticamente la configurazione via RS485:
+- SSID WiFi
+- Password WiFi
+- Broker MQTT
+- Password QR
+- Master ID
+
+### Funzionamento ESP32 Slave
+
+#### Gate ID (DIP Switch)
+Il Gate ID identifica univocamente ogni porta (0-63):
+- Calcolato automaticamente all'avvio da 6 pin GPIO
+- Gate ID = pin32×32 + pin16×16 + pin8×8 + pin4×4 + pin2×2 + pin1×1
+- Esempio: DIP [ON,OFF,ON,OFF,OFF,OFF] = 1+4 = Gate ID 5
+
+#### Messaggi Ricevuti dal Master
+
+| Comando | Formato | Azione |
+|---------|---------|--------|
+| `SS` | SSID WiFi | Salva in EEPROM addr 46 |
+| `PA` | Password WiFi | Salva in EEPROM addr 67 |
+| `BR` | Broker MQTT | Salva in EEPROM addr 88 |
+| `QR` | Password QR | Hash MD5 e salva in EEPROM addr 1 |
+| `UP` | Data/Ora sync | Aggiorna RTC interno ESP32 |
+| `ENDC` | Fine config + Master ID | Salva Master ID e riavvia |
+| `OPEN` | Comando apertura + dati | Valida e apre porta |
+
+#### Comando OPEN - Validazione
+Il comando OPEN include:
+1. **Timestamp** (8 bytes): anno, mese, giorno, ora, minuto, secondo
+   - Tolleranza: ±4 minuti dal timestamp ESP32
+2. **Gate Permissions** (9 bytes): bitmap 54 porte
+   - Verifica che il Gate ID locale sia autorizzato
+   - Se tutti 0 → accesso universale
+3. **ID Persona** (3 bytes): identificativo 18 bit (0-262143)
+
+#### Output MQTT
+Pubblica eventi su topic `esp32/output` in formato JSON:
+```json
+{
+  "id": "AABBCCDDEEFF_5",
+  "access": "2025-10-21T14:30-1234"
+}
+```
+
+Dove:
+- `id`: MAC_GateID del dispositivo slave
+- `access`: timestamp ISO + ID persona
+
+#### Apertura Remota MQTT
+Sottoscritto a topic `esp32/open`:
+- Messaggio atteso: `MASTER_ID_GATE_ID`
+- Esempio: `AABBCCDDEEFF_5`
+- Se corrisponde → attiva relè per 2.5 secondi
+
+### Troubleshooting ESP32
+
+#### LED e Serial Monitor
+```
+Boot → Mostra MAC address
+     → Mostra Gate ID rilevato
+     → Mostra password accesso
+     → Tenta connessione WiFi
+     → Connessione MQTT broker
+```
+
+#### Problemi Comuni
+
+**WiFi non si connette:**
+- Verifica configurazione ricevuta dal master
+- Controlla EEPROM addr 45,46,66,67 per SSID/Password
+- Reset EEPROM: scrivi 255 su addr 45,66,87
+
+**RS485 non riceve:**
+- Verifica polarità A/B bus
+- Controlla baud rate: deve essere 250000
+- Verifica pin DE/RE su GPIO 18
+- Test: collega TX a RX per loopback
+
+**Porta non si apre:**
+- Verifica timestamp sincronizzato
+- Controlla Gate ID DIP switch
+- Verifica pin relè GPIO 21
+- Controlla validazione gate permissions
+
+**MQTT non pubblica:**
+- Verifica broker raggiungibile
+- Controlla Master ID salvato in EEPROM
+- Topic: `esp32/output` e `esp32/open`
+
 ## Changelog
 
 ### v2.0.0 - Raspberry Pi Port
@@ -537,3 +721,4 @@ Per problemi o domande, controlla:
 - Web server integrato
 - Gestione avanzata RTC con DST
 - Migliorate performance e affidabilità
+- Aggiunto firmware ESP32 slave (RS485_RX.ino)

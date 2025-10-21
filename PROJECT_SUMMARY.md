@@ -16,7 +16,7 @@ Sistema di controllo accessi basato su QR code, **completamente riscritto** da E
 ```
 Rpi_Master/
 │
-├── Core Application
+├── Core Application (Master - Raspberry Pi)
 │   ├── qr_master.py          # Applicazione principale (300 righe)
 │   ├── config_manager.py     # Gestione configurazione (150 righe)
 │   ├── crypto_manager.py     # Crittografia AES-256 (90 righe)
@@ -26,25 +26,29 @@ Rpi_Master/
 │   ├── qr_validator.py       # Validazione e controlli (280 righe)
 │   └── web_server.py         # Server configurazione (130 righe)
 │
+├── Slave Firmware (ESP32)
+│   ├── RS485_RX.ino          # Firmware ESP32 slave (850 righe)
+│   └── QR_CODE_MASTER.ino    # Codice originale ESP32 master
+│
 ├── Configuration
 │   ├── config.json           # Configurazione principale
 │   └── requirements.txt      # Dipendenze Python
 │
 ├── Installation & Deployment
 │   ├── install.sh            # Script installazione automatica
+│   ├── diagnostics.sh        # Script diagnostica hardware
 │   └── .gitignore           # Git ignore rules
 │
 ├── Documentation
 │   ├── README.md             # Documentazione principale
+│   ├── HARDWARE_SETUP.md     # Guida setup hardware dettagliato
 │   ├── MIGRATION_GUIDE.md    # Guida migrazione ESP32→Pi
 │   ├── OTTIMIZZAZIONI.md     # Analisi dettagliata ottimizzazioni
+│   ├── QUICK_START.md        # Guida rapida
 │   └── PROJECT_SUMMARY.md    # Questo file
 │
-├── Testing
-│   └── test_components.py    # Suite test componenti
-│
-└── Original Code
-    └── QR_CODE_MASTER.ino    # Codice originale ESP32
+└── Testing
+    └── test_components.py    # Suite test componenti
 ```
 
 ## Componenti Principali
@@ -159,6 +163,30 @@ Rpi_Master/
 - Human-readable
 - Version control friendly
 - No wear leveling
+
+### 9. RS485_RX.ino (ESP32 Slave)
+**Firmware Slave per Controllo Porte**
+- Ricezione comandi RS485 criptati
+- Gate ID configurabile (6 bit DIP switch, 0-63)
+- Gestione EEPROM per configurazione persistente
+- Controllo relè apertura porta
+- Integrazione WiFi/MQTT opzionale
+- Task FreeRTOS per gestione asincrona
+
+**Features principali:**
+- Decrypt AES-256-CBC messaggi dal master
+- Validazione timestamp (tolleranza ±4 minuti)
+- Verifica gate permissions per 54 porte
+- Pubblicazione eventi su MQTT
+- Sincronizzazione automatica data/ora
+- Apertura remota via MQTT
+- Gestione configurazione WiFi dinamica
+
+**Pin mapping:**
+- GPIO 16/17: UART Serial2 per RS485
+- GPIO 18: DE/RE control
+- GPIO 21: Relè controllo porta
+- GPIO 14,27,26,25,33,32: DIP switch Gate ID
 
 ## Flusso Operativo
 
